@@ -1,7 +1,9 @@
 name: Pull Request CI
 
+run-name: "${{ case(github.event.pull_request.draft == true, format('Draft PR #{0} \u00b7 ', github.event.pull_request.number), '') }}${{ github.event.pull_request.title || github.event.head_commit.message || github.ref_name }}"
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch: {}
   push:
     branches: [main]
@@ -11,6 +13,8 @@ permissions:
 
 jobs:
   test:
+    name: "${{ case(github.event.pull_request.draft == true, 'Draft - ', '') }}test"
+    if: "${{ (github.event.pull_request.draft != true) }}"
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -25,6 +29,8 @@ jobs:
       - run: npm run check-version
 
   validate-plugin:
+    name: "${{ case(github.event.pull_request.draft == true, 'Draft - ', '') }}validate-plugin"
+    if: "${{ (github.event.pull_request.draft != true) }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
