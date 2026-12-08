@@ -74,7 +74,7 @@ jobs:
           printf 'tree=%s\n' "$(git show -s --format=%T HEAD)" >> "$GITHUB_OUTPUT"
       - uses: ./.akros
       - run: mise run setup
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         if: matrix.name == 'test (20)'
         with:
           node-version: ${{ matrix.node-version }}
