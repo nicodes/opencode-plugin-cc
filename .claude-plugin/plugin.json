@@ -1,0 +1,11 @@
+{
+  "name": "opencode",
+  "description": "Run your OpenCode agents as native Claude Code subagents.",
+  "author": {
+    "name": "nicodes"
+  },
+  "repository": "https://github.com/nicodes/opencode-plugin-cc",
+  "license": "Apache-2.0",
+  "displayName": "OpenCode agents",
+  "homepage": "https://github.com/nicodes/opencode-plugin-cc"
+}
