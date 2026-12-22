@@ -10,7 +10,7 @@ const action = (command: string, output: string) =>
 const text = (value: string) => line({ type: 'text', part: { text: value } })
 
 /** Stands for Claude Code and OpenCode: one `writer` agent, whose run prints `output`. */
-function stub(on: On, output: string[], { type = 'opencode:writer', code = 0, stderr = '' } = {}) {
+function stub(on: On, output: (string | null)[], { type = 'opencode:writer', code = 0, stderr = '' } = {}) {
   const seen = { opened: [] as (readonly string[])[], sent: [] as string[], ran: [] as (readonly string[])[], closed: 0 }
   on('agent.list', () => ({
     value: [{ id: 'a1', type, description: 'Write files', cwd: '/work', status: 'running' }] as never,
@@ -33,7 +33,7 @@ function stub(on: On, output: string[], { type = 'opencode:writer', code = 0, st
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   const pieces = [
-    ...output.map(piece => ({ stream: 'stdout' as const, text: piece })),
+    ...output.map(piece => piece === null ? { exit: { code, signal: null } } : { stream: 'stdout' as const, text: piece }),
     ...(stderr ? [{ stream: 'stderr' as const, text: stderr }] : []),
   ]
   on('process.read', () => ({ value: pieces.shift() ?? { exit: { code, signal: null } } }))
@@ -76,6 +76,24 @@ test('each action is a step of its own, then the answer ends the turn', async ($
   expect(seen.opened).toHaveLength(1)
   expect(seen.opened[0]).toContain('writer')
   expect(seen.opened[0]).toContain(SESSION)
+  expect(seen.opened[0]).not.toContain('--model')
+})
+
+test('the first line can choose a model and effort without reaching OpenCode', async ($, on) => {
+  const seen = stub(on, [text('OK')])
+  await $.turn.start({ turnId: 't', agentId: 'a1', text: 'MoDeL: openai/gpt-6.2-sol#high\r\n \r\n\r\nReply only OK' })
+  await step($, 0)
+  expect(seen.opened[0]?.slice(-2)).toEqual(['--model', 'openai/gpt-6.2-sol#high'])
+  expect(seen.sent).toEqual(['Reply only OK'])
+})
+
+test('a first line about a model is left alone', async ($, on) => {
+  const seen = stub(on, [text('Done.')])
+  const task = 'Model: provider/model is an example.\nExplain this notation.'
+  await $.turn.start({ turnId: 't', agentId: 'a1', text: task })
+  await step($, 0)
+  expect(seen.opened[0]).not.toContain('--model')
+  expect(seen.sent).toEqual([task])
 })
 
 test('a message to a working agent is sent into its session', async ($, on) => {
@@ -99,20 +117,34 @@ test('a message to a working agent is sent into its session', async ($, on) => {
   expect(seen.ran[0]).toContain(JSON.stringify({ text: 'Stop now', delivery: 'steer' }))
 })
 
-test('a follow-up continues the same OpenCode session', async ($, on) => {
-  const seen = stub(on, [text('One.')])
-  await $.turn.start({ turnId: 't', agentId: 'a1', text: 'First' })
-  await step($, 0)
+test('a follow-up uses the session model unless it chooses another', async ($, on) => {
+  const seen = stub(on, [text('One.'), null, text('Two.'), null, text('Three.')])
+  await $.turn.start({ turnId: 't', agentId: 'a1', text: 'model: provider/first#high\nFirst' })
+  expect((await step($, 0)).result.answer).toBe('One.')
   await $.turn.start({ turnId: 't2', agentId: 'a1', text: 'Second' })
-  await step($, 0)
-  expect(seen.sent).toEqual(['First', 'Second'])
+  expect((await step($, 0)).result.answer).toBe('Two.')
+  await $.turn.start({ turnId: 't3', agentId: 'a1', text: 'model: provider/other\nThird' })
+  expect((await step($, 0)).result.answer).toBe('Three.')
+  expect(seen.sent).toEqual(['First', 'Second', 'Third'])
+  expect(seen.opened[0]?.slice(-2)).toEqual(['--model', 'provider/first#high'])
   expect(seen.opened[1]).toContain(SESSION)
+  expect(seen.opened[1]).not.toContain('--model')
+  expect(seen.opened[2]).toContain(SESSION)
+  expect(seen.opened[2]?.slice(-2)).toEqual(['--model', 'provider/other'])
 })
 
 test('a failure is reported and never answered by Claude', async ($, on) => {
-  stub(on, [line({ type: 'error', error: { message: 'Model unavailable' } })], { code: 1 })
+  stub(on, [line({ type: 'error', error: { type: 'provider.no-route', message: 'Model unavailable: provider/missing' } })], { code: 1 })
+  await $.turn.start({ turnId: 't', agentId: 'a1', text: 'model: provider/missing\nWork' })
+  expect((await step($, 0)).result.answer).toBe('OpenCode failed: Model unavailable: provider/missing')
+})
+
+test('a finished agent that is asked again repeats its answer', async ($, on) => {
+  const seen = stub(on, [text('Done.')])
   await $.turn.start({ turnId: 't', agentId: 'a1', text: 'Work' })
-  expect((await step($, 0)).result.answer).toBe('OpenCode failed: Model unavailable')
+  await step($, 0)
+  expect((await step($, 1)).result.answer).toBe('Done.')
+  expect(seen.opened).toHaveLength(1)
 })
 
 test('stopping an agent stops its OpenCode session', async ($, on) => {
@@ -166,5 +198,7 @@ test('every visible OpenCode agent is registered, once its directory has loaded'
   for (let i = 0; i < 40 && added.length < 2; i++) await clock.advance(250)
   await started
   expect(added.map(agent => agent.name)).toEqual(['build', 'team-writer'])
-  expect(added[1]?.description).toBe('OpenCode agent. Writes. Runs on openai/gpt.')
+  expect(added[1]?.description).toContain('OpenCode agent. Writes. Runs on openai/gpt.')
+  expect(added[1]?.description).toContain('model: provider/model#effort')
+  expect(added[1]?.description).toContain('opencode models')
 })

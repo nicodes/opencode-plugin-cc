@@ -34,6 +34,12 @@ You are a careful engineer. Test what you change.
 
 New agents appear in the next Claude Code session.
 
+### Choose a model for a task
+
+Put `model: provider/model` on the first line of the task to use a different model. Add `#effort` after the model ID to choose an effort level that model supports. Run `opencode models` to list the models.
+
+Leave the line out to use the agent's usual model. A follow-up keeps the selected model and effort unless you give it a new `model:` line.
+
 ## Good to know
 
 - OpenCode's permissions apply, not Claude Code's. Anything OpenCode would ask about is refused, because nobody is there to answer.

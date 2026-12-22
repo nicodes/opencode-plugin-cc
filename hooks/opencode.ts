@@ -103,7 +103,7 @@ export const register: Register = on => {
         const model = agent.model ? ` Runs on ${agent.model.providerID}/${agent.model.id}.` : ''
         await $.agent.register({
           name,
-          description: `OpenCode agent. ${agent.description ?? ''}${model}`,
+          description: `OpenCode agent. ${agent.description ?? ''}${model} Start the task with "model: provider/model#effort" to choose a model and optional effort; "opencode models" lists models.`,
           prompt: 'OpenCode runs this agent.',
           tools: [ACTION],
           model: 'haiku',
@@ -163,20 +163,31 @@ export const register: Register = on => {
     inbox.delete(id)
     let run = runs.get(id)
     let error = ''
+    // Claude Code may ask again for a report it already has: repeat it.
+    const last = answers.get(id)
+    if (!run && !text && last) {
+      yield say(last)
+      yield { kind: 'stop' as const, stopReason: 'end_turn' as const, usage: null }
+      return finish('end_turn')
+    }
     try {
       if (!run) {
-        if (!text) throw new Error('no task was received')
+        const [first = ''] = text.split('\n', 1)
+        const [, model] = /^model:[ \t]*([\w.-]+\/[\w.:@+-]+(?:\/[\w.:@+-]+)*(?:#[\w.-]+)?)[ \t]*\r?$/i.exec(first) ?? []
+        const task = model ? text.slice(first.length + 1).replace(/^(?:[ \t]*(?:\r?\n|$))*/, '') : text
+        if (!task) throw new Error('no task was received')
         const { token } = await $.process.open({
           argv: [
             'opencode', 'run', '--format', 'json', '--session', sessionOf(id),
             '--agent', ids.get(name) ?? name, '--title', agent.description,
+            ...(model ? ['--model', model] : []),
           ],
           cwd: agent.cwd,
         })
         run = { child: token, events: [], partial: '', stderr: '', answer: '', error: '' }
         runs.set(id, run)
         started.add(id)
-        await $.process.send({ token, text })
+        await $.process.send({ token, text: task })
         await $.process.end({ token })
       } else if (text) {
         const sent = await $.process.run([
