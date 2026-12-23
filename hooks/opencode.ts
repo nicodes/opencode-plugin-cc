@@ -7,6 +7,7 @@ import type { Child, EngineInterface, Register } from 'claude-code'
 
 const PREFIX = 'opencode:'
 const ACTION = 'mcp__opencode__action'
+const HANDBACK = 'SubagentHandback'
 
 type Agent = { id: string; description?: string; hidden?: boolean; model?: { providerID: string; id: string } }
 type Source = { type?: string; path?: string; info?: { agents?: Record<string, unknown> } }
@@ -20,6 +21,8 @@ type Run = { child: Child; events: Event[]; partial: string; stderr: string; ans
 
 /** OpenCode keeps one session per subagent, so a follow-up continues it. */
 const sessionOf = (agentId: string) => `ses_cc_${agentId}`
+
+const toolUseId = () => `toolu_oc${crypto.randomUUID().replaceAll('-', '').slice(0, 22)}`
 
 function parse(line: string): Event[] {
   try {
@@ -74,6 +77,7 @@ export const register: Register = on => {
   const inbox = new Map<string, string[]>()
   const runs = new Map<string, Run>()
   const answers = new Map<string, string>()
+  const handedBack = new Set<string>()
   const outputs = new Map<string, string>()
 
   const receive = (agentId: string, text: string) => inbox.set(agentId, [...(inbox.get(agentId) ?? []), text])
@@ -105,7 +109,7 @@ export const register: Register = on => {
           name,
           description: `OpenCode agent. ${agent.description ?? ''}${model} Start the task with "model: provider/model#effort" to choose a model and optional effort; "opencode models" lists models.`,
           prompt: 'OpenCode runs this agent.',
-          tools: [ACTION],
+          tools: [ACTION, HANDBACK],
           model: 'haiku',
         })
       }
@@ -163,9 +167,18 @@ export const register: Register = on => {
     inbox.delete(id)
     let run = runs.get(id)
     let error = ''
-    // Claude Code may ask again for a report it already has: repeat it.
+    // Claude Code asks again if it wants the report through its own tool. Without
+    // that tool the call fails and it asks once more: then repeat the answer.
     const last = answers.get(id)
     if (!run && !text && last) {
+      if (!handedBack.has(id)) {
+        handedBack.add(id)
+        const input = { message: last }
+        yield { kind: 'tool' as const, index: 0, id: toolUseId(), name: HANDBACK }
+        yield { kind: 'input' as const, index: 0, json: JSON.stringify(input) }
+        yield { kind: 'stop' as const, stopReason: 'tool_use' as const, usage: null }
+        return finish('tool_use', [{ name: HANDBACK, input }])
+      }
       yield say(last)
       yield { kind: 'stop' as const, stopReason: 'end_turn' as const, usage: null }
       return finish('end_turn')
@@ -205,7 +218,7 @@ export const register: Register = on => {
           yield say(run.answer)
         }
         if (event?.type === 'tool_use') {
-          const use = `toolu_oc${crypto.randomUUID().replaceAll('-', '').slice(0, 22)}`
+          const use = toolUseId()
           const input = { action: describe(event.part) }
           const state = event.part?.state
           const output = (state?.error ?? state?.output ?? '').slice(0, 2000) || '(no output)'
@@ -240,6 +253,7 @@ export const register: Register = on => {
     // A failure is reported as one. It never falls back to a Claude model.
     if (error && !next.signal.aborted) yield say(`OpenCode failed: ${error}`)
     answers.set(id, error ? shown : (run?.answer ?? shown))
+    handedBack.delete(id)
     yield { kind: 'stop' as const, stopReason: 'end_turn' as const, usage: null }
     return finish('end_turn')
   })
