@@ -139,12 +139,21 @@ test('a failure is reported and never answered by Claude', async ($, on) => {
   expect((await step($, 0)).result.answer).toBe('OpenCode failed: Model unavailable: provider/missing')
 })
 
-test('a finished agent that is asked again repeats its answer', async ($, on) => {
-  const seen = stub(on, [text('Done.')])
+test('a finished agent that is asked again hands its report back, then repeats it', async ($, on) => {
+  const seen = stub(on, [text('Done.'), null, text('More.')])
+  const handback = (message: string) => [{ name: 'SubagentHandback', input: { message } }]
   await $.turn.start({ turnId: 't', agentId: 'a1', text: 'Work' })
   await step($, 0)
-  expect((await step($, 1)).result.answer).toBe('Done.')
+  const asked = (await step($, 1)).result
+  expect(asked.toolUses).toEqual(handback('Done.'))
+  expect(asked.answer).toBe('')
+  // The tool was not there after all.
+  expect((await step($, 2)).result.answer).toBe('Done.')
   expect(seen.opened).toHaveLength(1)
+  // Each report is handed back, also after a follow-up.
+  await $.turn.start({ turnId: 't2', agentId: 'a1', text: 'Go on' })
+  await step($, 0)
+  expect((await step($, 1)).result.toolUses).toEqual(handback('More.'))
 })
 
 test('stopping an agent stops its OpenCode session', async ($, on) => {
